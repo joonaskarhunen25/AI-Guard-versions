@@ -1,93 +1,93 @@
-# AI-Guard
+# AI-Guard    [Suomeksi (README.fi.md)](README.fi.md)
 
-AI-Guard on pieni kokeellinen Python-työkalu, joka tarkistaa käyttäjän tekstin ennen LLM-kutsua ja mallin vastauksen kutsun jälkeen. Tavoite on estää tai maskata muutamia tavallisia salaisuuksien ja henkilötietojen vuotoja, kuten `sk-`-alkuisia avaimia, sähköposteja ja puhelinnumeroita.
+AI-Guard is a small experimental Python tool that checks user text before an LLM call and the model's response after the call. The goal is to block or redact some common secret and personal data leaks, such as keys starting with `sk-`, email addresses, and phone numbers.
 
-> **Tärkeää:** Tämä on prototyyppi, ei tietoturvatakuu. Älä luota siihen oikeiden salaisuuksien tai arkaluontoisten tietojen suojauksessa.
+> **Important:** This is a prototype, not a security guarantee. Do not rely on it to protect real secrets or sensitive data.
 
-## Mitä työkalu tekee
+## What the tool does
 
-- Tarkistaa, että käyttäjän teksti ei ole tyhjä ja että se on sallitun pituinen.
-- Yrittää estää (`block`) tai maskata (`redact`) tavallisia salaisuuksia sekä perustason henkilötietoja (sähköposti, puhelinnumero) käyttäjän tekstistä ennen mallikutsua.
-- Palauttaa tuloksen aina `GuardResult`-rakenteena: `ok`, `text`, `reason` ja `redacted`.
-- Tarkistaa mallin vastauksen tyypin, pituuden, tunnetut salaisuudet ja perustason henkilötiedot.
-- Palauttaa virheen turvallisesti, jos `call_fn` nostaa poikkeuksen.
+- Checks that the user text is not empty and is within the allowed length.
+- Tries to `block` or `redact` common secrets and basic personal data (email, phone number) from the user text before calling the model.
+- Always returns the result as a `GuardResult` object: `ok`, `text`, `reason`, and `redacted`.
+- Checks the model's response for type, length, known secrets, and basic personal data.
+- Returns an error safely if `call_fn` raises an exception.
 
-## Tärkeimmät rajoitukset
+## Main limitations
 
-- Salaisuudet ja henkilötiedot tunnistetaan vain yksinkertaisilla regex-säännöillä. Moni tavallinen avain, nimi tai erikoismuotoinen puhelinnumero jää tunnistamatta, ja jotkin tavalliset numerot voivat osua väärin.
-- `system_prompt`-tekstiä ei tarkisteta lainkaan.
-- Työkalu ei näe keskusteluhistoriaa, työkalujen tuloksia, lokituksia eikä striimausta.
-- Se ei korvaa oikeaa tietoturvasuunnittelua tai varsinaisia tietosuojatyökaluja.
+- Secrets and personal data are detected using simple regex rules only. Many common keys, names, or specially formatted phone numbers will be missed, and some regular numbers might trigger a false match.
+- The `system_prompt` text is not checked at all.
+- The tool cannot see chat history, tool outputs, logs, or streaming responses.
+- It does not replace proper security design or real data protection tools.
 
-## Tiedostot
+## Files
 
-- `ai_guard.py` – tarkistukset, maskaus ja `guarded_call`-funktio
-- `test_guard.py` – yksikkötestit
-- `example_api.py` – pieni FastAPI-demo. Demo ei kutsu oikeaa tekoälyä, vaan palauttaa käyttäjän tekstin.
+- `ai_guard.py` – checks, redaction, and the `guarded_call` function
+- `test_guard.py` – unit tests
+- `example_api.py` – a small FastAPI demo. The demo does not call a real AI; it simply echoes the user's text back.
 
-## Testien ajaminen
+## Running tests
 
 ```powershell
 py -m pytest -v
 ```
 
-Jos `pytest` puuttuu:
+If `pytest` is missing:
 
 ```powershell
 py -m pip install pytest
 ```
 
-## Käyttö
+## Usage
 
 ```python
 from ai_guard import GuardConfig, guarded_call
 
 
-def oma_llm(messages):
-    # Korvaa tämä oikealla funktiolla, joka kutsuu valitsemaasi kielimallia.
-    return "Tämä on esimerkkivastaus."
+def my_llm(messages):
+    # Replace this with a real function that calls your chosen language model.
+    return "This is an example response."
 
 
 config = GuardConfig(max_chars=2000, max_output_chars=4000, mode="redact")
-result = guarded_call(oma_llm, "Hei! Mailini on testi@esimerkki.fi", config=config)
+result = guarded_call(my_llm, "Hi! My email is test@example.com", config=config)
 
 if result.ok:
     print(result.text)
     if result.redacted:
-        print(f"Huom: osa tekstistä maskattiin ({result.reason})")
+        print(f"Note: part of the text was redacted ({result.reason})")
 else:
-    print(f"Estetty: {result.reason}")
+    print(f"Blocked: {result.reason}")
 ```
 
-## Asetukset
+## Settings
 
-- `max_chars` – käyttäjän tekstin enimmäispituus, oletus 4000 merkkiä
-- `max_output_chars` – mallin vastauksen enimmäispituus, oletus 8000 merkkiä
-- `mode` – käsittelytapa: `"block"` (estää osuman, oletus) tai `"redact"` (maskaa osuman)
-- `default_system_prompt` – oletusohje mallille, jos omaa ohjetta ei anneta
-- `secret_patterns` – salaisuuksien tunnistamiseen käytettävät regex-säännöt
-- `pii_patterns` – henkilötietojen tunnistamiseen ja maskaamiseen käytettävät `(regex, korvausteksti)`-parit
+- `max_chars` – maximum length of user text, defaults to 4000 characters
+- `max_output_chars` – maximum length of model response, defaults to 8000 characters
+- `mode` – handling mode: `"block"` (blocks the match, default) or `"redact"` (masks the match)
+- `default_system_prompt` – default instruction for the model if no custom prompt is given
+- `secret_patterns` – regex rules used to detect secrets
+- `pii_patterns` – `(regex, replacement_text)` pairs used to detect and redact personal data
 
-## Vastauksen `reason`-arvot
+## Response `reason` values
 
-| Arvo | Merkitys |
+| Value | Meaning |
 | :--- | :--- |
-| `ok` | Tarkistus meni läpi ilman ongelmia |
-| `invalid_type` | Käyttäjän teksti ei ole merkkijono |
-| `empty_input` | Käyttäjän teksti on tyhjä |
-| `too_long` | Käyttäjän teksti on liian pitkä |
-| `secret_detected` | Mahdollinen salaisuus käyttäjän tekstissä (`block`-tila) |
-| `pii_detected` | Mahdollinen henkilötieto käyttäjän tekstissä (`block`-tila) |
-| `redacted` | Käyttäjän tekstistä maskattiin salaisuus tai henkilötieto (`redact`-tila) |
-| `llm_error` | `call_fn` nosti poikkeuksen/errorin |
-| `invalid_output_type` | Mallin vastaus ei ole merkkijono |
-| `empty_output` | Mallin vastaus on tyhjä |
-| `output_too_long` | Mallin vastaus on liian pitkä 
-| `output_secret_detected` | Mahdollinen salaisuus mallin vastauksessa (`block`-tila) |
-| `output_pii_detected` | Mahdollinen henkilötieto mallin vastauksessa (`block`-tila) |
-| `output_redacted` | Mallin vastauksesta maskattiin salaisuus tai henkilötieto (`redact`-tila) |
-| `invalid_mode` | `GuardConfig.mode` ei ole `"block"` tai `"redact"` |
+| `ok` | Check passed without issues |
+| `invalid_type` | User text is not a string |
+| `empty_input` | User text is empty |
+| `too_long` | User text is too long |
+| `secret_detected` | Possible secret in user text (`block` mode) |
+| `pii_detected` | Possible personal data in user text (`block` mode) |
+| `redacted` | Secret or personal data was masked from user text (`redact` mode) |
+| `llm_error` | `call_fn` raised an exception/error |
+| `invalid_output_type` | Model response is not a string |
+| `empty_output` | Model response is empty |
+| `output_too_long` | Model response is too long |
+| `output_secret_detected` | Possible secret in model response (`block` mode) |
+| `output_pii_detected` | Possible personal data in model response (`block` mode) |
+| `output_redacted` | Secret or personal data was masked from model response (`redact` mode) |
+| `invalid_mode` | `GuardConfig.mode` is not `"block"` or `"redact"` |
 
-## Lisenssi
+## License
 
-Tämä projekti on lisensoitu MIT-lisenssillä. Katso [LICENSE](LICENSE).
+This project is licensed under the MIT License. See [LICENSE](LICENSE).
