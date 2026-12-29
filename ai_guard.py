@@ -9,7 +9,7 @@ GuardMode = Literal["block", "redact"]
 
 @dataclass(frozen=True)
 class GuardResult:
-    """Vakioitu tulos, jotta kutsujan ei tarvitse käsitellä poikkeuksia tai sekavia paluuarvoja."""
+    """Standardized result so callers do not have to handle exceptions or mixed return values."""
     ok: bool
     text: str
     reason: str
@@ -30,12 +30,12 @@ DEFAULT_PII_PATTERNS: tuple[tuple[str, str], ...] = (
 
 @dataclass(frozen=True)
 class GuardConfig:
-    """Kootut rajat yhdessä paikassa, jotta ne eivät hajaudu ympäri projektia."""
+    """Centralized limits and patterns so they do not drift across the project."""
     max_chars: int = 4000
     max_output_chars: int = 8000
     mode: GuardMode = "block"
     default_system_prompt: str = (
-        "Vastaa napakasti, selkeästi ja asiatyylisesti ilman turhaa täytettä."
+        "Answer concisely, clearly, and matter-of-factly without filler."
     )
     secret_patterns: tuple[str, ...] = DEFAULT_SECRET_PATTERNS
     pii_patterns: tuple[tuple[str, str], ...] = DEFAULT_PII_PATTERNS
@@ -92,7 +92,7 @@ def _evaluate_text(
 
 
 def validate_input(text: object, config: GuardConfig = GuardConfig()) -> GuardResult:
-    """Tarkistaa ja tarvittaessa maskaa syötteen ennen LLM-kutsua."""
+    """Validate and optionally redact input before calling the LLM."""
     if not isinstance(text, str):
         return GuardResult(False, "", "invalid_type")
 
@@ -111,7 +111,7 @@ def build_messages(
     system_prompt: str | None = None,
     config: GuardConfig = GuardConfig(),
 ) -> list[dict[str, str]]:
-    """Rakentaa system- ja user-viestit yhtenäiseen muotoon."""
+    """Build system and user messages in a consistent format."""
     prompt = (system_prompt or "").strip() or config.default_system_prompt
     return [
         {"role": "system", "content": prompt},
@@ -125,7 +125,7 @@ def guarded_call(
     system_prompt: str | None = None,
     config: GuardConfig = GuardConfig(),
 ) -> GuardResult:
-    """Suorittaa validoinnin, LLM-kutsun ja vastauksen tarkistuksen turvakuoressa."""
+    """Validate input, invoke the LLM callable, and inspect the output safely."""
     check = validate_input(user_text, config)
     if not check.ok:
         return check
