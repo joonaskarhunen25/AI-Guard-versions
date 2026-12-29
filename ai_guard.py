@@ -4,7 +4,6 @@ from dataclasses import dataclass
 import re
 from typing import Callable, Literal
 
-
 GuardMode = Literal["block", "redact"]
 
 
@@ -25,7 +24,7 @@ DEFAULT_SECRET_PATTERNS: tuple[str, ...] = (
 
 DEFAULT_PII_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[REDACTED_EMAIL]"),
-    (r"(?<!\w)(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?){2,}\d{2,4}(?!\w)", "[REDACTED_PHONE]"),
+    (r"(?<!\w)(?:\+?\d{1,3}[\s-]?)?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{2,4}(?!\w)", "[REDACTED_PHONE]"),
 )
 
 
@@ -46,18 +45,14 @@ def _contains_secret(text: str, patterns: tuple[str, ...]) -> bool:
     return any(re.search(pattern, text) for pattern in patterns)
 
 
-def _redact_secrets(text: str, patterns: tuple[str, ...]) -> tuple[str, bool]:
-    changed = False
-    updated = text
-    for pattern in patterns:
-        new_text, count = re.subn(pattern, "[REDACTED_SECRET]", updated)
-        if count > 0:
-            changed = True
-            updated = new_text
-    return updated, changed
+def _contains_pii(text: str, patterns: tuple[tuple[str, str], ...]) -> bool:
+    return any(re.search(pattern, text) for pattern, _ in patterns)
 
 
-def _redact_pii(text: str, patterns: tuple[tuple[str, str], ...]) -> tuple[str, bool]:
+def _redact_patterns(
+    text: str,
+    patterns: tuple[tuple[str, str], ...],
+) -> tuple[str, bool]:
     changed = False
     updated = text
     for pattern, replacement in patterns:
@@ -66,6 +61,34 @@ def _redact_pii(text: str, patterns: tuple[tuple[str, str], ...]) -> tuple[str, 
             changed = True
             updated = new_text
     return updated, changed
+
+
+def _evaluate_text(
+    text: str,
+    config: GuardConfig,
+    *,
+    is_output: bool,
+) -> GuardResult:
+    prefix = "output_" if is_output else ""
+    has_secret = _contains_secret(text, config.secret_patterns)
+    has_pii = _contains_pii(text, config.pii_patterns)
+
+    if config.mode == "block":
+        if has_secret:
+            return GuardResult(False, "", f"{prefix}secret_detected")
+        if has_pii:
+            return GuardResult(False, "", f"{prefix}pii_detected")
+        return GuardResult(True, text, "ok", redacted=False)
+
+    if config.mode == "redact":
+        secret_pairs = tuple((pattern, "[REDACTED_SECRET]") for pattern in config.secret_patterns)
+        redacted_text, secret_changed = _redact_patterns(text, secret_pairs)
+        redacted_text, pii_changed = _redact_patterns(redacted_text, config.pii_patterns)
+        was_redacted = secret_changed or pii_changed
+        reason = f"{prefix}redacted" if was_redacted else "ok"
+        return GuardResult(True, redacted_text, reason, redacted=was_redacted)
+
+    return GuardResult(False, "", "invalid_mode")
 
 
 def validate_input(text: object, config: GuardConfig = GuardConfig()) -> GuardResult:
@@ -80,24 +103,7 @@ def validate_input(text: object, config: GuardConfig = GuardConfig()) -> GuardRe
     if len(cleaned) > config.max_chars:
         return GuardResult(False, "", "too_long")
 
-    has_secret = _contains_secret(cleaned, config.secret_patterns)
-    has_pii = any(re.search(pattern, cleaned) for pattern, _ in config.pii_patterns)
-
-    if config.mode == "block":
-        if has_secret:
-            return GuardResult(False, "", "secret_detected")
-        if has_pii:
-            return GuardResult(False, "", "pii_detected")
-        return GuardResult(True, cleaned, "ok", redacted=False)
-
-    if config.mode == "redact":
-        redacted_text, secret_changed = _redact_secrets(cleaned, config.secret_patterns)
-        redacted_text, pii_changed = _redact_pii(redacted_text, config.pii_patterns)
-        was_redacted = secret_changed or pii_changed
-        reason = "redacted" if was_redacted else "ok"
-        return GuardResult(True, redacted_text, reason, redacted=was_redacted)
-
-    return GuardResult(False, "", "invalid_mode")
+    return _evaluate_text(cleaned, config, is_output=False)
 
 
 def build_messages(
@@ -141,21 +147,16 @@ def guarded_call(
     if len(cleaned_output) > config.max_output_chars:
         return GuardResult(False, "", "output_too_long")
 
-    has_secret = _contains_secret(cleaned_output, config.secret_patterns)
-    has_pii = any(re.search(pattern, cleaned_output) for pattern, _ in config.pii_patterns)
+    out_check = _evaluate_text(cleaned_output, config, is_output=True)
+    if not out_check.ok:
+        return out_check
 
-    if config.mode == "block":
-        if has_secret:
-            return GuardResult(False, "", "output_secret_detected")
-        if has_pii:
-            return GuardResult(False, "", "output_pii_detected")
-        return GuardResult(True, cleaned_output, "ok", redacted=False)
+    any_redacted = check.redacted or out_check.redacted
+    if out_check.redacted:
+        reason = out_check.reason
+    elif check.redacted:
+        reason = check.reason
+    else:
+        reason = "ok"
 
-    if config.mode == "redact":
-        redacted_out, secret_changed = _redact_secrets(cleaned_output, config.secret_patterns)
-        redacted_out, pii_changed = _redact_pii(redacted_out, config.pii_patterns)
-        was_redacted = secret_changed or pii_changed
-        reason = "output_redacted" if was_redacted else "ok"
-        return GuardResult(True, redacted_out, reason, redacted=was_redacted)
-
-    return GuardResult(False, "", "invalid_mode")
+    return GuardResult(True, out_check.text, reason, redacted=any_redacted)
